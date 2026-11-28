@@ -4006,7 +4006,7 @@
       if (openPeerUid) renderPeerPageContent();
     }, 20000);
 
-          getRedirectResult(auth).catch(() => {});
+                getRedirectResult(auth).catch(() => {});
 
       onAuthStateChanged(auth, async (user) => {
         currentUser = user;
@@ -4037,6 +4037,7 @@
           try { await signInWithRedirect(auth, googleProvider); }
         }
       }
+
 
 
     async function logoutUser() { hangupCall(); await signOut(auth); showScreen('splash'); toast('Вы вышли'); }

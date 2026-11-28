@@ -4046,10 +4046,15 @@
         }
       } catch (e) {
         console.error('Google login error:', e);
-        if (e && e.code === 'auth/popup-blocked') {
-          toast('Браузер заблокировал окно входа. Разрешите всплывающие окна в настройках сайта.');
-        } else if (e && e.code !== 'auth/popup-closed-by-user') {
-          toast('Не удалось войти через Google. Проверьте интернет и попробуйте снова.');
+        const code = e && e.code ? String(e.code) : '';
+        if (code === 'auth/popup-blocked') {
+          toast('Браузер заблокировал окно входа (auth/popup-blocked). Разрешите всплывающие окна.');
+        } else if (code === 'auth/unauthorized-domain') {
+          toast('Домен не добавлен в Firebase (auth/unauthorized-domain).');
+        } else if (code === 'auth/operation-not-allowed') {
+          toast('Вход через Google выключен в Firebase (auth/operation-not-allowed).');
+        } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+          toast('Ошибка входа: ' + (code || (e && e.message) || 'неизвестная ошибка'));
         }
       } finally {
         loginInProgress = false;

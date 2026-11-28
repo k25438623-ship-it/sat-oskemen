@@ -4039,52 +4039,125 @@
       }
     });
 
-    function signInWithGisIdToken() {
-      return new Promise((resolve, reject) => {
-        if (!window.google || !window.google.accounts || !window.google.accounts.id) {
-          reject(new Error('gis_id_not_loaded'));
-          return;
-        }
-        let settled = false;
-        const finish = (fn, val) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          fn(val);
-        };
-        const timer = setTimeout(() => {
-          finish(reject, new Error('gis_timeout'));
-        }, 45000);
+    let handledInitialAuth = false;
+    let loginInProgress = false;
 
-        try {
-          window.google.accounts.id.initialize({
-            client_id: GOOGLE_WEB_CLIENT_ID,
-            ux_mode: 'popup',
-            callback: (resp) => {
-              if (resp && resp.credential) {
-                finish(resolve, resp.credential);
-              } else {
-                finish(reject, new Error('no_id_token'));
-              }
-            }
-          });
-
-          window.google.accounts.id.prompt((notif) => {
-            if (!settled && (notif.isNotDisplayed() || notif.isSkippedMoment() || notif.isDismissedMoment())) {
-              const reason = notif.getNotDisplayedReason?.() || notif.getDismissedReason?.() || notif.getSkippedReason?.() || 'prompt_closed';
-              finish(reject, new Error(String(reason)));
-            }
-          });
-        } catch (err) {
-          finish(reject, err);
-        }
-      });
+    function readLocalGoogleSession() {
+      try {
+        const raw = localStorage.getItem('sat_google_session_v1');
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.uid && parsed.email) return parsed;
+      } catch (e) {}
+      return null;
     }
 
-    function signInWithGisAccessToken() {
+    function writeLocalGoogleSession(sess) {
+      try {
+        if (sess) localStorage.setItem('sat_google_session_v1', JSON.stringify(sess));
+        else localStorage.removeItem('sat_google_session_v1');
+      } catch (e) {}
+    }
+
+    function makeStableGoogleUid(googleSubOrEmail) {
+      const clean = String(googleSubOrEmail || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+      return 'g_' + (clean.slice(-26) || 'user');
+    }
+
+    async function activateGoogleUser(profileObj) {
+      const uid = makeStableGoogleUid(profileObj.sub || profileObj.email || 'user');
+      const fullName = String(profileObj.name || (profileObj.email ? profileObj.email.split('@')[0] : '') || 'Участник').trim();
+      const photoURL = String(profileObj.picture || '');
+      const virtualUser = {
+        uid,
+        email: String(profileObj.email || ''),
+        displayName: fullName,
+        photoURL
+      };
+      currentUser = virtualUser;
+      state.lastUid = uid;
+      writeLocalGoogleSession({
+        uid,
+        email: virtualUser.email,
+        displayName: fullName,
+        photoURL,
+        savedAt: Date.now()
+      });
+
+      const hint = document.getElementById('sessionHint');
+      if (hint) hint.style.display = 'none';
+
+      await loadCloudProfileFirst(virtualUser);
+      silentHealMediaAndPosts();
+      if (!state.namePlain && fullName) state.namePlain = fullName;
+      if (!state.name && fullName) state.name = fullName;
+      if (!state.avatar && photoURL) state.avatar = photoURL;
+      persist();
+      subscribeIncomingCallsForUser(uid);
+      await syncProfileCloud(virtualUser, { explicitMediaChange: false });
+      handledInitialAuth = true;
+      goToProfileStart();
+    }
+
+    getRedirectResult(auth).catch(() => {});
+
+    onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        currentUser = user;
+        const hint = document.getElementById('sessionHint');
+        if (hint) hint.style.display = 'none';
+        const isNewSession = !handledInitialAuth || state.lastUid !== user.uid;
+        state.lastUid = user.uid;
+        await loadCloudProfileFirst(user);
+        silentHealMediaAndPosts();
+        if (!state.namePlain && user.displayName) state.namePlain = user.displayName;
+        if (!state.name && user.displayName) state.name = user.displayName;
+        persist();
+        subscribeIncomingCallsForUser(user.uid);
+        await syncProfileCloud(user, { explicitMediaChange: false });
+        if (isNewSession) {
+          handledInitialAuth = true;
+          goToProfileStart();
+        }
+        return;
+      }
+
+      const savedSess = readLocalGoogleSession();
+      if (savedSess && savedSess.uid && !currentUser) {
+        currentUser = {
+          uid: savedSess.uid,
+          email: savedSess.email || '',
+          displayName: savedSess.displayName || 'Участник',
+          photoURL: savedSess.photoURL || ''
+        };
+        state.lastUid = savedSess.uid;
+        const hint = document.getElementById('sessionHint');
+        if (hint) hint.style.display = 'none';
+        await loadCloudProfileFirst(currentUser);
+        silentHealMediaAndPosts();
+        persist();
+        subscribeIncomingCallsForUser(currentUser.uid);
+        await syncProfileCloud(currentUser, { explicitMediaChange: false });
+        if (!handledInitialAuth) {
+          handledInitialAuth = true;
+          goToProfileStart();
+        }
+        return;
+      }
+
+      if (!currentUser) {
+        handledInitialAuth = false;
+        const hint = document.getElementById('sessionHint');
+        if (hint) hint.style.display = 'none';
+        if (incomingCallsUnsub) { incomingCallsUnsub(); incomingCallsUnsub = null; }
+        showScreen('splash');
+      }
+    });
+
+    function requestGoogleAccessToken() {
       return new Promise((resolve, reject) => {
         if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
-          reject(new Error('gis_oauth2_not_loaded'));
+          reject(new Error('gis_not_loaded'));
           return;
         }
         const client = window.google.accounts.oauth2.initTokenClient({
@@ -4109,18 +4182,19 @@
       if (loginInProgress) return;
       loginInProgress = true;
       try {
-        let credential = null;
-        try {
-          const idToken = await signInWithGisIdToken();
-          credential = GoogleAuthProvider.credential(idToken);
-        } catch (idErr) {
-          const accessToken = await signInWithGisAccessToken();
-          credential = GoogleAuthProvider.credential(null, accessToken);
+        const accessToken = await requestGoogleAccessToken();
+        const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+          headers: { Authorization: 'Bearer ' + accessToken }
+        });
+        if (!resp.ok) {
+          throw new Error('userinfo_failed_' + resp.status);
         }
-        const res = await signInWithCredential(auth, credential);
-        if (res && res.user) {
-          toast('Вход выполнен');
+        const profileObj = await resp.json();
+        if (!profileObj || (!profileObj.sub && !profileObj.email)) {
+          throw new Error('empty_profile');
         }
+        await activateGoogleUser(profileObj);
+        toast('Вход выполнен');
       } catch (e) {
         console.error('Google login error:', e);
         const msg = e && e.message ? String(e.message) : '';
@@ -4133,7 +4207,15 @@
       }
     }
 
-    async function logoutUser() { hangupCall(); await signOut(auth); showScreen('splash'); toast('Вы вышли'); }
+    async function logoutUser() {
+      hangupCall();
+      writeLocalGoogleSession(null);
+      currentUser = null;
+      handledInitialAuth = false;
+      try { await signOut(auth); } catch (e) {}
+      showScreen('splash');
+      toast('Вы вышли');
+    }
 
     onSnapshot(query(collection(db, 'posts'), orderBy('createdAt', 'desc')), (snap) => {
       const cloudPosts = snap.docs.map((d) => ({ id: d.id, ...d.data() }));

@@ -4012,36 +4012,6 @@
     let handledInitialAuth = false;
     let loginInProgress = false;
 
-    getRedirectResult(auth).catch(() => {});
-
-    onAuthStateChanged(auth, async (user) => {
-      currentUser = user;
-      const hint = document.getElementById('sessionHint');
-      if (hint) hint.style.display = 'none';
-      if (user) {
-        const isNewSession = !handledInitialAuth || state.lastUid !== user.uid;
-        state.lastUid = user.uid;
-        await loadCloudProfileFirst(user);
-        silentHealMediaAndPosts();
-        if (!state.namePlain && user.displayName) state.namePlain = user.displayName;
-        if (!state.name && user.displayName) state.name = user.displayName;
-        persist();
-        subscribeIncomingCallsForUser(user.uid);
-        await syncProfileCloud(user, { explicitMediaChange: false });
-        if (isNewSession) {
-          handledInitialAuth = true;
-          goToProfileStart();
-        }
-      } else {
-        handledInitialAuth = false;
-        if (incomingCallsUnsub) { incomingCallsUnsub(); incomingCallsUnsub = null; }
-        showScreen('splash');
-      }
-    });
-
-    let handledInitialAuth = false;
-    let loginInProgress = false;
-
     function readLocalGoogleSession() {
       try {
         const raw = localStorage.getItem('sat_google_session_v1');

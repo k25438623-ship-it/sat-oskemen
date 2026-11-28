@@ -4006,39 +4006,37 @@
       if (openPeerUid) renderPeerPageContent();
     }, 20000);
 
-                getRedirectResult(auth).catch(() => {});
+    getRedirectResult(auth).catch(() => {});
 
-      onAuthStateChanged(auth, async (user) => {
-        currentUser = user;
-        const hint = document.getElementById('sessionHint');
-        if (hint) hint.style.display = 'none';
-        if (user) {
-          state.lastUid = user.uid;
-          await loadCloudProfileFirst(user);
-          silentHealMediaAndPosts();
-          if (!state.namePlain && user.displayName) state.namePlain = user.displayName;
-          if (!state.name && user.displayName) state.name = user.displayName;
-          persist();
-          subscribeIncomingCallsForUser(user.uid);
-          await syncProfileCloud(user, { explicitMediaChange: false });
-          goToProfileStart();
-        } else {
-          if (incomingCallsUnsub) { incomingCallsUnsub(); incomingCallsUnsub = null; }
-          showScreen('splash');
-        }
-      });
-
-      async function loginWithGoogle() {
-        try {
-          await signInWithPopup(auth, googleProvider);
-          goToProfileStart();
-          toast('Вход выполнен');
-        } catch (e) {
-          try { await signInWithRedirect(auth, googleProvider); }
-        }
+    onAuthStateChanged(auth, async (user) => {
+      currentUser = user;
+      const hint = document.getElementById('sessionHint');
+      if (hint) hint.style.display = 'none';
+      if (user) {
+        state.lastUid = user.uid;
+        await loadCloudProfileFirst(user);
+        silentHealMediaAndPosts();
+        if (!state.namePlain && user.displayName) state.namePlain = user.displayName;
+        if (!state.name && user.displayName) state.name = user.displayName;
+        persist();
+        subscribeIncomingCallsForUser(user.uid);
+        await syncProfileCloud(user, { explicitMediaChange: false });
+        goToProfileStart();
+      } else {
+        if (incomingCallsUnsub) { incomingCallsUnsub(); incomingCallsUnsub = null; }
+        showScreen('splash');
       }
+    });
 
-
+    async function loginWithGoogle() {
+      try {
+        await signInWithPopup(auth, googleProvider);
+        goToProfileStart();
+        toast('Вход выполнен');
+      } catch (e) {
+        try { await signInWithRedirect(auth, googleProvider); } catch (err) { toast('Не удалось войти через Google'); }
+      }
+    }
 
     async function logoutUser() { hangupCall(); await signOut(auth); showScreen('splash'); toast('Вы вышли'); }
 

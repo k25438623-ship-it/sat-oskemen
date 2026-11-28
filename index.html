@@ -7,6 +7,7 @@
   <meta name="author" content="Б.Ш.А. (B.Sh.A.)" />
   <meta name="copyright" content="© 2026 SÄT • Б.Ш.А. Все права защищены." />
   <title>SÄT</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <meta name="theme-color" content="#101216" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='32' fill='%23161920'/%3E%3Ccircle cx='48' cy='32' r='6' fill='%23e09f5a'/%3E%3Ccircle cx='80' cy='32' r='6' fill='%23e09f5a'/%3E%3Ctext x='64' y='92' text-anchor='middle' font-family='Arial,sans-serif' font-size='68' font-weight='900' fill='%23e09f5a'%3E%C3%84%3C/text%3E%3C/svg%3E" />
@@ -2795,6 +2796,7 @@
       GoogleAuthProvider,
       setPersistence,
       browserLocalPersistence,
+      signInWithCredential,
       signInWithPopup,
       signInWithRedirect,
       getRedirectResult,
@@ -4006,6 +4008,7 @@
       if (openPeerUid) renderPeerPageContent();
     }, 20000);
 
+    const GOOGLE_WEB_CLIENT_ID = '622960056003-6ccoj2dl3gpqaqegtppijn92stc6sn6k.apps.googleusercontent.com';
     let handledInitialAuth = false;
     let loginInProgress = false;
 
@@ -4036,26 +4039,47 @@
       }
     });
 
+    function signInWithGisTokenClient() {
+      return new Promise((resolve, reject) => {
+        if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+          reject(new Error('gis_not_loaded'));
+          return;
+        }
+        const client = window.google.accounts.oauth2.initTokenClient({
+          client_id: GOOGLE_WEB_CLIENT_ID,
+          scope: 'openid email profile',
+          callback: (tokenResp) => {
+            if (!tokenResp || tokenResp.error || !tokenResp.access_token) {
+              reject(new Error(tokenResp && tokenResp.error ? tokenResp.error : 'no_access_token'));
+              return;
+            }
+            resolve(tokenResp.access_token);
+          },
+          error_callback: (err) => {
+            reject(err || new Error('gis_error'));
+          }
+        });
+        client.requestAccessToken({ prompt: 'select_account' });
+      });
+    }
+
     async function loginWithGoogle() {
       if (loginInProgress) return;
       loginInProgress = true;
       try {
-        const cred = await signInWithPopup(auth, googleProvider);
-        if (cred && cred.user) {
+        const accessToken = await signInWithGisTokenClient();
+        const credential = GoogleAuthProvider.credential(null, accessToken);
+        const res = await signInWithCredential(auth, credential);
+        if (res && res.user) {
           toast('Вход выполнен');
         }
       } catch (e) {
-        console.error('Google login error:', e);
-        const code = e && e.code ? String(e.code) : '';
-        if (code === 'auth/popup-blocked') {
-          toast('Браузер заблокировал окно входа (auth/popup-blocked). Разрешите всплывающие окна.');
-        } else if (code === 'auth/unauthorized-domain') {
-          toast('Домен не добавлен в Firebase (auth/unauthorized-domain).');
-        } else if (code === 'auth/operation-not-allowed') {
-          toast('Вход через Google выключен в Firebase (auth/operation-not-allowed).');
-        } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-          toast('Ошибка входа: ' + (code || (e && e.message) || 'неизвестная ошибка'));
+        console.error('GIS Google login error:', e);
+        const msg = e && e.message ? String(e.message) : '';
+        if (msg === 'popup_closed') {
+          return;
         }
+        toast('Ошибка входа: ' + (e && e.code ? e.code : (msg || 'не удалось войти через Google')));
       } finally {
         loginInProgress = false;
       }

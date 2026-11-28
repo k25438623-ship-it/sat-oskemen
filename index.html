@@ -4006,6 +4006,9 @@
       if (openPeerUid) renderPeerPageContent();
     }, 20000);
 
+    let handledInitialAuth = false;
+    let loginInProgress = false;
+
     getRedirectResult(auth).catch(() => {});
 
     onAuthStateChanged(auth, async (user) => {
@@ -4013,6 +4016,7 @@
       const hint = document.getElementById('sessionHint');
       if (hint) hint.style.display = 'none';
       if (user) {
+        const isNewSession = !handledInitialAuth || state.lastUid !== user.uid;
         state.lastUid = user.uid;
         await loadCloudProfileFirst(user);
         silentHealMediaAndPosts();
@@ -4021,20 +4025,34 @@
         persist();
         subscribeIncomingCallsForUser(user.uid);
         await syncProfileCloud(user, { explicitMediaChange: false });
-        goToProfileStart();
+        if (isNewSession) {
+          handledInitialAuth = true;
+          goToProfileStart();
+        }
       } else {
+        handledInitialAuth = false;
         if (incomingCallsUnsub) { incomingCallsUnsub(); incomingCallsUnsub = null; }
         showScreen('splash');
       }
     });
 
     async function loginWithGoogle() {
+      if (loginInProgress) return;
+      loginInProgress = true;
       try {
-        await signInWithPopup(auth, googleProvider);
-        goToProfileStart();
-        toast('Вход выполнен');
+        const cred = await signInWithPopup(auth, googleProvider);
+        if (cred && cred.user) {
+          toast('Вход выполнен');
+        }
       } catch (e) {
-        try { await signInWithRedirect(auth, googleProvider); } catch (err) { toast('Не удалось войти через Google'); }
+        console.error('Google login error:', e);
+        if (e && e.code === 'auth/popup-blocked') {
+          toast('Браузер заблокировал окно входа. Разрешите всплывающие окна в настройках сайта.');
+        } else if (e && e.code !== 'auth/popup-closed-by-user') {
+          toast('Не удалось войти через Google. Проверьте интернет и попробуйте снова.');
+        }
+      } finally {
+        loginInProgress = false;
       }
     }
 
